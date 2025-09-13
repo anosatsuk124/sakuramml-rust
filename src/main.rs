@@ -28,16 +28,20 @@ fn time_to_u64() -> u64 {
 
 /// show usage
 fn usage() {
-    println!("=== sakuramml ver.{} ===\n{}{}{}{}{}{}{}{}",
+    println!(
+        "=== sakuramml ver.{} ===\n\
+USAGE:\n\
+  sakuramml (mmlfile|-) (midifile|-)\n\
+OPTIONS:\n\
+  -d, --debug    Debug mode\n\
+  -e, --exec     Compile (MML)\n\
+  -h, --help     Show help\n\
+  -v, --version  Show version\n\
+  -m, --dump,    Dump midi file\n\
+NOTES:\n\
+  - Read MML from stdin when mmlfile is '-' or when no file is given.\n\
+  - Write MIDI to stdout when midifile is '-' or when reading from stdin without explicit output.\n",
         SAKURA_VERSION,
-        "USAGE:\n",
-        "  sakuramml (mmlfile) (midifile)\n",
-        "OPTIONS:\n",
-        "  -d, --debug    Debug mode\n",
-        "  -e, --exec     Compile (MML)\n",
-        "  -h, --help     Show help\n",
-        "  -v, --version  Show version\n",
-        "  -m, --dump,    Dump midi file\n",
     );
 }
 
@@ -82,11 +86,8 @@ fn main() {
         }
         i += 1;
     }
-    if filename == "" && eval_mml == "" {
-        usage();
-        return;
-    }
-    if outfile == "" {
+    // determine defaults for output
+    if outfile == "" && filename != "-" && filename != "" {
         outfile.push_str(&filename);
         outfile.push_str(".mid");
         outfile = outfile.replace(".mml.mid", ".mid");
@@ -101,7 +102,7 @@ fn main() {
                 return;
             },
             Err(_e) => {
-                println!("[ERROR](0): File not found : {}", filename);
+                eprintln!("[ERROR](0): File not found : {}", filename);
                 return;
             }
         }
@@ -110,11 +111,29 @@ fn main() {
     let src: String;
     if eval_mml != "" {
         src = eval_mml;
+        if outfile == "" { outfile = String::from("eval.mid"); }
+    } else if filename == "-" || filename == "" {
+        // read from stdin
+        let mut s = String::new();
+        match std::io::stdin().read_to_string(&mut s) {
+            Ok(_) => {
+                if s.is_empty() {
+                    usage();
+                    return;
+                }
+                src = s;
+                if outfile == "" { outfile = String::from("-"); }
+            },
+            Err(e) => {
+                eprintln!("[ERROR] failed to read stdin: {}", e);
+                return;
+            }
+        }
     } else {
         src = match read_to_string(filename.clone()) {
             Ok(s) => s,
             Err(_e) => {
-                println!("[ERROR](0): File not found : {}", filename);
+                eprintln!("[ERROR](0): File not found : {}", filename);
                 return;
             }
         };
@@ -133,23 +152,32 @@ fn compile_to_midi(src: &str, midifile: &str, debug: bool) {
     let tokens = lex(&mut song, &src, 0);
     if debug {
         let tokens_str = sakuramml::token::tokens_to_debug_str(&tokens, 0);
-        println!("[PARSER]\n{}", tokens_str);
-        println!("[RUNNER]");
+        eprintln!("[PARSER]\n{}", tokens_str);
+        eprintln!("[RUNNER]");
     }
     // println!("lex= {:?}", tokens);
     exec(&mut song, &tokens);
     // println!("song= {:?}", song);
     save_to_file(&mut song, &midifile);
-    println!("{}\nok.", song.get_logs_str().trim());
+    eprintln!("{}\nok.", song.get_logs_str().trim());
 }
 
 /// save song to file
 fn save_to_file(song: &mut Song, path: &str) {
-    let mut file = File::create(path).unwrap();
     let buf = generate(song);
+    if path == "-" {
+        // When writing binary MIDI to stdout, avoid extra stdout prints.
+        // Debug MIDI dump is suppressed to keep stdout clean.
+        let mut out = std::io::stdout();
+        out.write_all(buf.as_ref()).unwrap();
+        out.flush().unwrap();
+        return;
+    }
+    let mut file = File::create(path).unwrap();
     if song.debug {
+        // Keep dump to stdout only when writing to a file, not stdout
         dump_midi(&buf, true);
     }
-    file.write(buf.as_ref()).unwrap();
+    file.write_all(buf.as_ref()).unwrap();
     file.flush().unwrap();
 }
